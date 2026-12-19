@@ -70,13 +70,16 @@ Top features driving the Random Forest: duplicate-payment grouping (33%), amount
 - **The dataset is synthetic**, generated with realistic but deliberately planted discrepancy patterns, since real company financial data isn't available for a portfolio project. The generation logic is fully documented in `src/generate_data.py`.
 
 ## Tech Stack
-
 - **Python** — pandas, NumPy for data processing
 - **scikit-learn** — Isolation Forest, Random Forest
 - **RapidFuzz** — fuzzy string matching for vendor name resolution
 - **Matplotlib** — reporting visuals
 - **Power BI** — designed as the downstream dashboarding layer (`master_reconciliation_export.csv` is the data source; connect it directly in Power BI Desktop to build live visuals)
 - **pytest** — unit tests on core matching logic
+
+## Documentation
+
+Requirements, user stories and process maps are in [docs/](docs/).
 
 ## Project Structure
 
