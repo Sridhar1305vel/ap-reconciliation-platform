@@ -14,7 +14,7 @@ import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
-from ingest import load_and_clean_invoices, load_and_clean_payments  # noqa: E402
+from ingest import load_and_clean_invoices, split_quarantine  # noqa: E402
 from reconcile import reconcile  # noqa: E402
 
 
@@ -48,6 +48,22 @@ def uat_08():
     return sorted(f"{k}:{','.join(v)}" for k, v in rep.flagged_row_ids.items())
 
 
+def uat_09():
+    """An invoice with amount 0 is quarantined, so a payment quoting it is not matched to it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "invoices.csv")
+        with open(path, "w") as f:
+            f.write("invoice_id,vendor_name,invoice_date,due_date,amount,currency\n"
+                    "INV-1,Acme Ltd,2026-01-01,2026-01-31,0,GBP\n"
+                    "INV-3,Gamma Co,2026-01-01,2026-01-31,500,GBP\n")
+        df, rep = load_and_clean_invoices(path)
+    clean, bad = split_quarantine(df, rep, "invoice_id")
+    res = reconcile(clean, pd.DataFrame([pay("TXN-1", "Acme Ltd", 500.0, "2026-01-10", "INV-1")]))
+    out = [f"quarantined:{i}" for i in bad["invoice_id"]]
+    out += [f"{t}:{s}" for t, s in zip(res["transaction_id"].fillna("-"), res["status"])]
+    return sorted(out)
+
+
 CASES = [
     ("UAT-01", "US-01", "Invoice INV-1 £1,000 Acme; payment £1,000 Acme quoting INV-1, 9 days later",
      ["matched_clean"],
@@ -74,6 +90,9 @@ CASES = [
     ("UAT-08", "US-06", "Invoice file with INV-1 amount 0, INV-2 currency 'XYZ', INV-3 valid",
      ["invalid_amount:INV-1", "invalid_currency:INV-2"],
      uat_08),
+    ("UAT-09", "US-06", "Invoice INV-1 with amount 0 (and valid INV-3 for another vendor); payment TXN-1 quotes INV-1",
+     ["-:unmatched_invoice", "TXN-1:unmatched_payment", "quarantined:INV-1"],
+     uat_09),
 ]
 
 if __name__ == "__main__":

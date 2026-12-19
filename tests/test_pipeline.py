@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
-from ingest import _normalize_vendor, load_and_clean_invoices, load_and_clean_payments
+from ingest import _normalize_vendor, load_and_clean_invoices, load_and_clean_payments, split_quarantine
 from reconcile import _amount_pct_diff, _date_status, reconcile
 
 
@@ -235,3 +235,78 @@ def test_fuzzy_rejects_amount_outside_ten_percent_window():
         pd.DataFrame([_pay(vendor="acme", amount=1110.0, ref=None)]),
     )
     assert set(results["status"]) == {"unmatched_invoice", "unmatched_payment"}
+
+
+# ---------------------------------------------------------------
+# Quarantine (BR-1 / US-06): bad rows must not reach matching
+# ---------------------------------------------------------------
+def test_quarantine_removes_blocking_rows_and_records_reason(tmp_path):
+    f = tmp_path / "invoices.csv"
+    f.write_text(
+        "invoice_id,vendor_name,invoice_date,due_date,amount,currency\n"
+        "INV-1,Acme Ltd,2026-01-01,2026-01-31,0,GBP\n"
+        "INV-2,Beta Co,2026-01-01,2026-01-31,500,XYZ\n"
+        "INV-3,Gamma Co,2026-01-01,2026-01-31,500,GBP\n"
+    )
+    df, report = load_and_clean_invoices(str(f))
+    clean, bad = split_quarantine(df, report, "invoice_id")
+    assert list(clean["invoice_id"]) == ["INV-3"]
+    reasons = dict(zip(bad["invoice_id"], bad["quarantine_reason"]))
+    assert reasons == {"INV-1": "invalid_amount", "INV-2": "invalid_currency"}
+
+
+def test_quarantine_keeps_payments_with_no_invoice_reference(tmp_path):
+    f = tmp_path / "payments.csv"
+    f.write_text(
+        "transaction_id,vendor_name,payment_date,amount,currency,reference_note\n"
+        "TXN-1,Acme Ltd,2026-01-10,500,GBP,BACS TRANSFER\n"
+    )
+    df, report = load_and_clean_payments(str(f))
+    clean, bad = split_quarantine(df, report, "transaction_id")
+    assert list(clean["transaction_id"]) == ["TXN-1"]
+    assert bad.empty
+
+
+def test_quarantine_removes_every_copy_of_a_repeated_id(tmp_path):
+    f = tmp_path / "invoices.csv"
+    f.write_text(
+        "invoice_id,vendor_name,invoice_date,due_date,amount,currency\n"
+        "INV-1,Acme Ltd,2026-01-01,2026-01-31,100,GBP\n"
+        "INV-1,Acme Ltd,2026-01-01,2026-01-31,200,GBP\n"
+        "INV-2,Beta Co,2026-01-01,2026-01-31,300,GBP\n"
+    )
+    df, report = load_and_clean_invoices(str(f))
+    clean, bad = split_quarantine(df, report, "invoice_id")
+    assert list(clean["invoice_id"]) == ["INV-2"]
+    assert len(bad) == 2
+
+
+# ---------------------------------------------------------------
+# Evaluation script (BR-4 / BR-7 evidence)
+# ---------------------------------------------------------------
+def test_evaluate_scores_each_scenario_against_accepted_statuses():
+    from evaluate import score
+    results = pd.DataFrame([
+        {"invoice_id": "INV-1", "transaction_id": "TXN-1", "status": "matched_clean"},
+        {"invoice_id": "INV-2", "transaction_id": "TXN-2", "status": "matched_duplicate"},
+        {"invoice_id": "INV-2", "transaction_id": "TXN-3", "status": "matched_duplicate"},
+        {"invoice_id": "INV-3", "transaction_id": "TXN-4", "status": "matched_duplicate"},
+        {"invoice_id": "INV-3", "transaction_id": "TXN-5", "status": "matched_duplicate"},
+        {"invoice_id": None, "transaction_id": "TXN-9", "status": "unmatched_payment"},
+    ])
+    truth = pd.DataFrame([
+        {"invoice_id": "INV-1", "transaction_id": None, "scenario": "clean_match"},
+        {"invoice_id": "INV-2", "transaction_id": None, "scenario": "duplicate_payment"},
+        {"invoice_id": "INV-3", "transaction_id": None, "scenario": "clean_match"},  # wrongly shown as duplicate
+        {"invoice_id": None, "transaction_id": "TXN-9", "scenario": "orphan_payment"},
+        {"invoice_id": "INV-8", "transaction_id": None, "scenario": "unpaid_invoice"},  # missing from results
+    ])
+    scored = score(results, truth)
+    assert list(scored["correct"]) == [True, True, False, True, False]
+
+
+def test_evaluate_detects_missing_export_column(tmp_path):
+    from evaluate import EXPECTED_EXPORT_COLUMNS, missing_export_columns
+    f = tmp_path / "export.csv"
+    f.write_text(",".join(c for c in EXPECTED_EXPORT_COLUMNS if c != "risk_level") + "\n")
+    assert missing_export_columns(str(f)) == ["risk_level"]

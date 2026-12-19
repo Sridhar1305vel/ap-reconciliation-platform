@@ -10,4 +10,4 @@ Read in this order. The numbers match the file names.
 | 04 | [Traceability matrix](04-traceability-matrix.md) | Which tests and outputs prove each requirement, and which gaps remain |
 | 05 | [Prioritised backlog](05-prioritised-backlog.md) | What was built first and why (MoSCoW), and what is next |
 | 06 | [Data dictionary and business rules](06-data-dictionary.md) | Every field, status and threshold, with where it lives in code |
-| 07 | [UAT test script](07-uat-script.md) | Eight acceptance cases with real pass/fail results |
+| 07 | [UAT test script](07-uat-script.md) | Nine acceptance cases with real pass/fail results |

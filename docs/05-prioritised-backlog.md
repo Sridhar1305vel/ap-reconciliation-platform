@@ -21,16 +21,18 @@ Priorities use MoSCoW: **Must** (needed for the release to be useful), **Should*
 
 All Release 1 items are done. Known limits are in the requirements document, section 8.
 
-**Added after the traceability review:** the four test gaps from the first version of the matrix are closed (21 tests now pass), so the first Release 2 item below is complete. The review also found two new items, marked *new*.
+**Added after the traceability review:** the four test gaps are closed, the quarantine requirement is now implemented, and the accuracy figure comes from a script in the repository. 26 tests and 9 UAT cases pass. Items marked *new* came from that review.
 
 ## Release 2: candidates
 
 | Item | Priority | Reasoning |
 |---|---|---|
 | Add unit tests for duplicates, amount mismatch, ingestion checks and fuzzy-threshold boundaries | Must | **Done.** Closed the evidence gaps; see traceability matrix, section 3 |
-| *New:* Quarantine rows that fail ingestion checks instead of only flagging them | Must | Requirement BR-1 promises quarantine; today a bad row can still be matched |
+| *New:* Quarantine rows that fail ingestion checks instead of only flagging them | Must | **Done.** Requirement BR-1 promised quarantine; bad rows are now left out of matching and listed in `quarantined_rows.csv` |
 | Load a user's own invoice and payment CSVs without regenerating synthetic data | Must | The pipeline currently regenerates synthetic data each run, so it cannot be used on other data |
-| *New:* Add the accuracy scoring script and an automated check on the export columns | Should | Makes the headline accuracy figure reproducible and guards BR-4 and BR-7 |
+| *New:* Add the accuracy scoring script and an automated check on the export columns | Should | **Done.** `src/evaluate.py` makes the accuracy figure reproducible and stops the pipeline if accuracy or the export columns regress |
+| *New:* Catch duplicate payments when only one payment quotes the invoice number | Should | 15 of 74 planted duplicates are shown as an orphan payment instead of a duplicate; still flagged, but the label is wrong |
+| *New:* Add a metric floor for the ML models to the evaluation stage | Could | Guards BR-6; useful but the rules already cover the core cases |
 | Optimal (Hungarian) assignment instead of greedy fuzzy matching | Should | Removes rare false matches on orphan payments |
 | Let a reviewer mark an exception resolved, with a note | Could | Turns a report into a workflow; needs a place to store the decisions |
 | Live exchange rates for exposure reporting | Could | Fixed rates are adequate for an estimate; live rates add an outside dependency |

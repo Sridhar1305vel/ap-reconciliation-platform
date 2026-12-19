@@ -5,6 +5,7 @@ Run the full reconciliation pipeline end to end, one stage at a time:
   3. Reconcile (exact -> fuzzy matching)
   4. ML anomaly detection (Isolation Forest vs Random Forest)
   5. Reporting (Power BI export, KPIs, charts)
+  6. Evaluation against ground truth (fails the run if accuracy drops)
 
 Usage:
     python3 run_pipeline.py
@@ -20,6 +21,7 @@ STAGES = [
     ("Running reconciliation engine", "reconcile.py"),
     ("Running ML anomaly detection", "ml_anomaly.py"),
     ("Building reports & Power BI export", "report.py"),
+    ("Evaluating against ground truth", "evaluate.py"),
 ]
 
 
@@ -43,6 +45,8 @@ def main():
     print("  - reports/master_reconciliation_export.csv  (Power BI data source)")
     print("  - reports/SUMMARY.md                         (human-readable report)")
     print("  - reports/charts/*.png                       (visuals)")
+    print("  - reports/quarantined_rows.csv               (rows that failed validation)")
+    print("  - reports/evaluation_report.json             (accuracy vs ground truth)")
     print("=" * 60)
 
 

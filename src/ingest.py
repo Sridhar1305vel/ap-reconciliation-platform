@@ -28,6 +28,14 @@ os.makedirs(REPORTS_DIR, exist_ok=True)
 
 VALID_CURRENCIES = {"GBP", "USD", "EUR"}
 
+# Issues serious enough that the row must not be matched. "unparseable_reference"
+# is deliberately NOT here: a payment with no invoice number is normal and is
+# handled by fuzzy matching in Stage 2.
+BLOCKING_ISSUES = {
+    "invalid_date", "invalid_amount", "invalid_currency", "missing_vendor",
+    "duplicate_invoice_id", "duplicate_transaction_id",
+}
+
 
 @dataclass
 class QualityReport:
@@ -60,6 +68,25 @@ def _normalize_vendor(name: str) -> str:
     name = re.sub(r"\b(ltd|llp|inc|plc|and)\b", "", name)
     name = re.sub(r"\s+", " ", name).strip()
     return name
+
+
+def split_quarantine(df: pd.DataFrame, report: QualityReport, id_col: str):
+    """Split a cleaned table into (rows safe to match, quarantined rows).
+
+    Every row that failed a blocking check is moved to the quarantined table with
+    a `quarantine_reason` column. For a repeated ID, all copies are quarantined,
+    because there is no way to tell which copy is the right one.
+    """
+    reasons = {}
+    for issue, ids in report.flagged_row_ids.items():
+        if issue in BLOCKING_ISSUES:
+            for row_id in ids:
+                reasons.setdefault(row_id, set()).add(issue)
+
+    mask = df[id_col].isin(reasons)
+    quarantined = df[mask].copy()
+    quarantined["quarantine_reason"] = quarantined[id_col].map(lambda i: ";".join(sorted(reasons[i])))
+    return df[~mask].copy(), quarantined
 
 
 def load_and_clean_invoices(path: str = None) -> tuple[pd.DataFrame, QualityReport]:

@@ -62,6 +62,26 @@ One row per matched pair, per unmatched invoice, and per unmatched payment.
 | `match_confidence` | 1.0 for exact matches, the combined score for fuzzy matches (3 decimals), 0.0 if unmatched |
 | `status` | One of the statuses in section 3 |
 
+### 2.1 `reports/quarantined_rows.csv`
+
+| Field | Meaning |
+|---|---|
+| `table` | `invoices` or `payments` |
+| `record_id` | The invoice or transaction number |
+| `vendor_name`, `amount`, `currency` | The values as read, for review |
+| `quarantine_reason` | One or more check names from section 5.2, separated by `;` |
+
+The file is always written, with only a header row when nothing failed.
+
+### 2.2 `reports/evaluation_report.json` (synthetic data only)
+
+| Field | Meaning |
+|---|---|
+| `accuracy` | Share of ground-truth records whose status is in the accepted set for their scenario (rule at the top of `src/evaluate.py`) |
+| `records_scored` | Number of ground-truth records (invoices plus orphan payments) |
+| `by_scenario` | Correct, total and rate for each scenario |
+| `export_columns_missing` | Expected export columns not found; empty when the export is complete |
+
 ## 3. Status values
 
 | Status | When it is assigned | Needs follow-up? |
@@ -126,7 +146,9 @@ Worked example: vendor similarity 75 and an 8% amount gap gives `0.6 x 0.75 + 0.
 | Reference (payments only) | No `INV-` number found | `unparseable_reference` |
 | Duplicate key | Repeated `invoice_id` or `transaction_id` | `duplicate_invoice_id`, `duplicate_transaction_id` |
 
-Results go to `reports/ingestion_quality_report.json`. Rows are flagged and reported; they are not yet removed from matching (see traceability matrix, section 4).
+Results go to `reports/ingestion_quality_report.json`.
+
+**Quarantine.** A row that fails any check except `unparseable_reference` is blocked: `reconcile.run()` leaves it out of matching and writes it to `reports/quarantined_rows.csv` (constant `BLOCKING_ISSUES` in `ingest.py`). When an ID is repeated, every copy is quarantined, because there is no way to tell which copy is right. A payment quoting a quarantined invoice therefore ends as `unmatched_payment`.
 
 An `unparseable_reference` is expected for bank feeds without an invoice number. Those payments go to Stage 2.
 
@@ -134,6 +156,7 @@ An `unparseable_reference` is expected for bank feeds without an invoice number.
 
 | Rule | Value |
 |---|---|
+| Accuracy floor (`ACCURACY_FLOOR` in `evaluate.py`) | 95%; the pipeline stops below it |
 | Fixed exchange rates to GBP (`FX_TO_GBP`) | GBP 1.00, USD 0.79, EUR 0.85 |
 | Flagged records (`is_rules_flagged`) | The five statuses listed in section 4 |
 | Pass rate | Invoices with a `matched_clean` or `matched_fuzzy` row, divided by all invoices. It excludes matched duplicates, date anomalies and amount mismatches, which were matched but need follow-up. |

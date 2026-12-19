@@ -26,7 +26,10 @@ Every invoice/payment ends in exactly one of these statuses:
   - unmatched_invoice      : no payment found (possibly just not yet paid)
   - unmatched_payment      : no invoice found at all (orphan payment)
 
-Output: reports/reconciliation_results.csv
+Rows that fail a blocking validation check (see ingest.BLOCKING_ISSUES) are not
+matched. They are written to reports/quarantined_rows.csv with the reason.
+
+Output: reports/reconciliation_results.csv, reports/quarantined_rows.csv
 """
 
 import os
@@ -34,7 +37,7 @@ import os
 import pandas as pd
 from rapidfuzz import fuzz
 
-from ingest import load_and_clean_invoices, load_and_clean_payments
+from ingest import load_and_clean_invoices, load_and_clean_payments, split_quarantine
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPORTS_DIR = os.path.join(PROJECT_ROOT, "reports")
@@ -223,8 +226,19 @@ def reconcile(invoices: pd.DataFrame, payments: pd.DataFrame) -> pd.DataFrame:
 
 
 def run():
-    invoices, _ = load_and_clean_invoices()
-    payments, _ = load_and_clean_payments()
+    invoices, inv_report = load_and_clean_invoices()
+    payments, pay_report = load_and_clean_payments()
+
+    invoices, bad_invoices = split_quarantine(invoices, inv_report, "invoice_id")
+    payments, bad_payments = split_quarantine(payments, pay_report, "transaction_id")
+
+    bad_invoices = bad_invoices.assign(table="invoices").rename(columns={"invoice_id": "record_id"})
+    bad_payments = bad_payments.assign(table="payments").rename(columns={"transaction_id": "record_id"})
+    quarantined = pd.concat([bad_invoices, bad_payments], ignore_index=True)
+    quarantine_cols = ["table", "record_id", "vendor_name", "amount", "currency", "quarantine_reason"]
+    quarantine_path = os.path.join(REPORTS_DIR, "quarantined_rows.csv")
+    quarantined.reindex(columns=quarantine_cols).to_csv(quarantine_path, index=False)
+    print(f"Quarantined {len(quarantined)} row(s) that failed validation -> {quarantine_path}")
 
     results = reconcile(invoices, payments)
     out_path = os.path.join(REPORTS_DIR, "reconciliation_results.csv")
