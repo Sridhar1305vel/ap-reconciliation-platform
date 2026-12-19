@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
-from ingest import _normalize_vendor
+from ingest import _normalize_vendor, load_and_clean_invoices, load_and_clean_payments
 from reconcile import _amount_pct_diff, _date_status, reconcile
 
 
@@ -123,3 +123,115 @@ def test_reconcile_flags_true_orphan():
     assert orphan_row["status"] == "unmatched_payment"
     unpaid_row = results[results["invoice_id"] == "INV-1"].iloc[0]
     assert unpaid_row["status"] == "unmatched_invoice"
+
+
+# ---------------------------------------------------------------
+# Helpers for the added boundary / status tests
+# ---------------------------------------------------------------
+def _inv(inv_id="INV-1", vendor="acme", amount=1000.0, date="2026-01-01"):
+    return {"invoice_id": inv_id, "vendor_name": vendor, "vendor_key": vendor,
+            "invoice_date": pd.Timestamp(date), "due_date": pd.Timestamp(date) + pd.Timedelta(days=30),
+            "amount": amount, "currency": "GBP"}
+
+
+def _pay(txn_id="TXN-1", vendor="acme", amount=1000.0, date="2026-01-10", ref="INV-1"):
+    return {"transaction_id": txn_id, "vendor_name": vendor, "vendor_key": vendor,
+            "payment_date": pd.Timestamp(date), "amount": amount, "currency": "GBP",
+            "reference_note": f"Payment for {ref}" if ref else "BACS TRANSFER",
+            "referenced_invoice_id": ref}
+
+
+# ---------------------------------------------------------------
+# Duplicate payments (BR-5 / US-03)
+# ---------------------------------------------------------------
+def test_reconcile_flags_duplicate_payment():
+    results = reconcile(
+        pd.DataFrame([_inv()]),
+        pd.DataFrame([_pay("TXN-1", date="2026-01-10"), _pay("TXN-2", date="2026-01-12")]),
+    )
+    assert len(results) == 2
+    assert set(results["status"]) == {"matched_duplicate"}
+    assert set(results["transaction_id"]) == {"TXN-1", "TXN-2"}
+
+
+# ---------------------------------------------------------------
+# Amount tolerance (BR-5 / US-01): 0.5% is the clean/mismatch boundary
+# ---------------------------------------------------------------
+def test_amount_one_percent_off_is_mismatch():
+    results = reconcile(pd.DataFrame([_inv()]), pd.DataFrame([_pay(amount=1010.0)]))
+    assert results.iloc[0]["status"] == "matched_amount_mismatch"
+
+
+def test_amount_point_three_percent_off_is_clean():
+    results = reconcile(pd.DataFrame([_inv()]), pd.DataFrame([_pay(amount=1003.0)]))
+    assert results.iloc[0]["status"] == "matched_clean"
+
+
+# ---------------------------------------------------------------
+# Ingestion checks (BR-1 / US-06)
+# ---------------------------------------------------------------
+def test_ingest_flags_zero_amount_and_bad_currency_on_invoices(tmp_path):
+    f = tmp_path / "invoices.csv"
+    f.write_text(
+        "invoice_id,vendor_name,invoice_date,due_date,amount,currency\n"
+        "INV-1,Acme Ltd,2026-01-01,2026-01-31,0,GBP\n"
+        "INV-2,Beta Co,2026-01-01,2026-01-31,500,XYZ\n"
+        "INV-3,Gamma Co,2026-01-01,2026-01-31,500,GBP\n"
+    )
+    _, report = load_and_clean_invoices(str(f))
+    assert report.flagged_row_ids["invalid_amount"] == ["INV-1"]
+    assert report.flagged_row_ids["invalid_currency"] == ["INV-2"]
+    assert "INV-3" not in sum(report.flagged_row_ids.values(), [])
+
+
+def test_ingest_flags_bad_payment_rows(tmp_path):
+    f = tmp_path / "payments.csv"
+    f.write_text(
+        "transaction_id,vendor_name,payment_date,amount,currency,reference_note\n"
+        "TXN-1,Acme Ltd,2026-01-10,-5,GBP,Payment for INV-1\n"
+        "TXN-2,Beta Co,2026-01-10,500,XYZ,Payment for INV-2\n"
+        "TXN-3,Gamma Co,2026-01-10,500,GBP,BACS TRANSFER\n"
+    )
+    _, report = load_and_clean_payments(str(f))
+    assert report.flagged_row_ids["invalid_amount"] == ["TXN-1"]
+    assert report.flagged_row_ids["invalid_currency"] == ["TXN-2"]
+    assert report.flagged_row_ids["unparseable_reference"] == ["TXN-3"]
+
+
+# ---------------------------------------------------------------
+# Fuzzy-match thresholds (BR-3 / US-02)
+# "acme" vs "acne" has vendor similarity 75, so confidence = 0.45 + 0.4 * amount_score
+#   8% amount gap -> 0.53 (below the 0.55 floor)   7% gap -> 0.57 (above it)
+# ---------------------------------------------------------------
+def test_fuzzy_pair_just_below_confidence_floor_stays_unmatched():
+    results = reconcile(
+        pd.DataFrame([_inv(vendor="acme")]),
+        pd.DataFrame([_pay(vendor="acne", amount=1080.0, ref=None)]),
+    )
+    assert set(results["status"]) == {"unmatched_invoice", "unmatched_payment"}
+
+
+def test_fuzzy_pair_just_above_confidence_floor_is_matched():
+    results = reconcile(
+        pd.DataFrame([_inv(vendor="acme")]),
+        pd.DataFrame([_pay(vendor="acne", amount=1070.0, ref=None)]),
+    )
+    row = results[results["invoice_id"] == "INV-1"].iloc[0]
+    assert row["match_method"] == "fuzzy"
+    assert row["match_confidence"] >= 0.55
+
+
+def test_fuzzy_rejects_vendor_below_similarity_floor():
+    results = reconcile(
+        pd.DataFrame([_inv(vendor="acme")]),
+        pd.DataFrame([_pay(vendor="zenith", amount=1000.0, ref=None)]),
+    )
+    assert set(results["status"]) == {"unmatched_invoice", "unmatched_payment"}
+
+
+def test_fuzzy_rejects_amount_outside_ten_percent_window():
+    results = reconcile(
+        pd.DataFrame([_inv(vendor="acme")]),
+        pd.DataFrame([_pay(vendor="acme", amount=1110.0, ref=None)]),
+    )
+    assert set(results["status"]) == {"unmatched_invoice", "unmatched_payment"}

@@ -1,8 +1,28 @@
 # AI-Powered Accounts Payable Reconciliation Platform
 
+[![tests](https://github.com/Sridhar1305vel/ap-reconciliation-platform/actions/workflows/tests.yml/badge.svg)](https://github.com/Sridhar1305vel/ap-reconciliation-platform/actions/workflows/tests.yml)
+
 Automated invoice-to-payment reconciliation with rules-based matching and machine-learning anomaly detection — built end-to-end in Python, with a Power BI-ready reporting layer.
 
 > **Why this project exists:** During my time managing stock and till reconciliation at Shell, I regularly reconciled daily closing balances against fuel volume and stock records by hand — cross-checking amounts, chasing discrepancies, and flagging anything that didn't line up. This project automates that exact workflow for accounts payable: matching invoices to payments, catching amount mismatches, duplicate payments, and orphan transactions, and scoring anomalies with machine learning instead of a manual spot-check.
+
+## Case Study
+
+**Problem.** Matching invoices to bank payments by hand is slow, and the costly errors (a duplicate payment, a payment with no invoice) are easy to miss in the volume. Bank feeds also often drop or garble the invoice reference, so a simple lookup misses a lot.
+
+**Approach.** I wrote the business requirements and user stories first, then built the pipeline to meet them: validate the data, match on the invoice reference, recover the rest by fuzzy matching on vendor, amount and date, flag exceptions, and score anomalies with two ML models for comparison. Every record ends with one status that can be traced back to a rule.
+
+**Results** (1,200 synthetic invoices with planted errors, scored against my own ground-truth file):
+- 97.6% of records got the status the ground truth expects
+- 36 of 40 orphan payments found
+- £3.95M of exposure flagged across 444 records
+- ROC-AUC 0.83 for the unsupervised model against 0.98 for the supervised one, with the caveat in the limitations below
+
+**How I checked it.** 21 automated tests, 8 UAT cases with recorded results ([docs/07-uat-script.md](docs/07-uat-script.md)), and a [traceability matrix](docs/04-traceability-matrix.md) that links each requirement to its evidence and lists the gaps still open.
+
+**What I would do next.** Remove rows that fail validation from matching (the requirement says quarantine; the code currently only flags them), use optimal assignment to stop the four missed orphan payments being matched to the wrong invoice, and try real, anonymised data. The full list is in the [prioritised backlog](docs/05-prioritised-backlog.md).
+
+**Be aware:** the data is synthetic, so the accuracy figures show the logic works on known patterns, not how it would perform on a real ledger.
 
 ## The Problem
 
@@ -75,11 +95,18 @@ Top features driving the Random Forest: duplicate-payment grouping (33%), amount
 - **RapidFuzz** — fuzzy string matching for vendor name resolution
 - **Matplotlib** — reporting visuals
 - **Power BI** — designed as the downstream dashboarding layer (`master_reconciliation_export.csv` is the data source; connect it directly in Power BI Desktop to build live visuals)
-- **pytest** — unit tests on core matching logic
+- **pytest** — unit tests on core matching logic, run automatically by GitHub Actions
 
 ## Documentation
 
-Requirements, user stories and process maps are in [docs/](docs/).
+All project documents are in [docs/](docs/README.md):
+
+- [Business requirements](docs/01-business-requirements.md) and [user stories](docs/02-user-stories.md)
+- [Process map](docs/03-process-map.md)
+- [Requirements traceability matrix](docs/04-traceability-matrix.md)
+- [Prioritised backlog (MoSCoW)](docs/05-prioritised-backlog.md)
+- [Data dictionary and business rules](docs/06-data-dictionary.md)
+- [UAT test script](docs/07-uat-script.md)
 
 ## Project Structure
 
@@ -92,7 +119,10 @@ recon-project/
 │   ├── ml_anomaly.py       # Isolation Forest vs Random Forest
 │   └── report.py           # KPIs, Power BI export, charts
 ├── tests/
-│   └── test_pipeline.py    # unit tests on matching/validation logic
+│   ├── test_pipeline.py    # 21 unit tests on matching/validation logic
+│   └── run_uat.py          # runs the UAT cases and prints pass/fail
+├── docs/                   # requirements, stories, matrix, backlog, data dictionary, UAT
+├── .github/workflows/      # runs the tests on every push
 ├── data/                   # generated CSVs (invoices, payments, ground truth)
 ├── reports/                # all pipeline outputs (git-ignored by default)
 ├── run_pipeline.py         # single entry point: runs every stage
