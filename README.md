@@ -100,6 +100,7 @@ Top features driving the Random Forest: duplicate-payment grouping (33%), amount
 ## Documentation
 
 All project documents are in [docs/](docs/README.md):
+- Jira: [backlog and sprints](docs/jira-backlog.png), [board](docs/jira-board.png), [Release 1 completed](docs/jira-release1-done.png)
 
 - [Business requirements](docs/01-business-requirements.md) and [user stories](docs/02-user-stories.md)
 - [Process map](docs/03-process-map.md)
